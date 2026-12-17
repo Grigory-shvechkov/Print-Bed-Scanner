@@ -585,6 +585,7 @@ void setup() {
   hooks.indexExtraHtml = "<a href=\"/b/capture\">Cam B snapshot</a>";
   camLinkLeaderBegin();
   camCoreBegin(hooks);
+  camLinkStartStreamServer();
   camLinkLeaderCheck();
 #else
   stateMutex = xSemaphoreCreateMutex();

@@ -96,6 +96,7 @@ const hostOf = (cam) => {
   return via ? via.ip || via.host : cam.ip || cam.host
 }
 const cameraBase = (cam) => `http://${hostOf(cam)}${viaCam(cam) ? '/b' : ''}`
+const streamPort = (cam) => (viaCam(cam) ? 82 : 81)
 
 // Sensor flips that make the picture look mirrored left-right on screen.
 function flipFor(cam) {
@@ -482,13 +483,108 @@ async function scanPrinter(printer) {
   return snap(cam, timestamp(), printer.name)
 }
 
+// ----------------------------------------------------------------------------
+// Live view, "newest frame" style (2026-12-17). On the busy shared Wi-Fi a
+// continuous stream to the browser fell behind and froze, and Cam A serves
+// only one stream at a time, so a second view hung. Now the backend keeps ONE
+// stream per camera, keeps only the newest picture, and the page asks for it
+// again and again (GET /api/cameras/:id/frame?after=<seq>). The page can never
+// fall behind, any number of views share it, and a late frame just means the
+// picture shown is a bit older. The feed stops 5 s after the last request.
+// ----------------------------------------------------------------------------
+const FEED_IDLE_MS = 5_000
+const feeds = new Map() // cam.id -> feed
+
+function stopFeed(feed) {
+  if (feed.req) feed.req.destroy()
+  feed.req = null
+}
+
+function startFeed(cam, feed) {
+  // One live feed at a time (2026-12-17): two at once crowd Cam A's Wi-Fi
+  // (Cam B's pictures go through it too), so starting one stops the other.
+  for (const other of feeds.values()) if (other !== feed && other.req) stopFeed(other)
+  const url = `http://${hostOf(cam)}:${streamPort(cam)}${viaCam(cam) ? '/b/stream' : '/stream'}?fps=${feed.fps}`
+  let buf = Buffer.alloc(0)
+  const req = http.get(url, { timeout: 6_000 }, (res) => {
+    req.setTimeout(8_000) // no data for 8 s: drop it, the next request starts a fresh one
+    res.on('data', (chunk) => {
+      buf = buf.length ? Buffer.concat([buf, chunk]) : chunk
+      // Each part: "Content-Length: N\r\n\r\n" then N bytes of JPEG.
+      for (;;) {
+        const at = buf.indexOf('Content-Length: ')
+        if (at < 0) break
+        const headEnd = buf.indexOf('\r\n\r\n', at)
+        if (headEnd < 0) break
+        const len = parseInt(buf.subarray(at + 16, headEnd).toString(), 10)
+        if (!(len > 0) || len > 2_000_000) {
+          buf = buf.subarray(headEnd + 4)
+          continue
+        }
+        if (buf.length < headEnd + 4 + len) break
+        feed.frame = Buffer.from(buf.subarray(headEnd + 4, headEnd + 4 + len))
+        feed.seq++
+        feed.at = Date.now()
+        buf = buf.subarray(headEnd + 4 + len)
+        for (const wake of feed.waiters.splice(0)) wake()
+      }
+      if (buf.length > 4_000_000) buf = Buffer.alloc(0)
+      if (Date.now() - feed.wantedAt > FEED_IDLE_MS) stopFeed(feed) // nobody watching
+    })
+    res.on('end', () => { if (feed.req === req) feed.req = null })
+  })
+  req.on('timeout', () => req.destroy(new Error('no picture data')))
+  req.on('error', (error) => {
+    feed.error = describeFetchError(error)
+    if (feed.req === req) feed.req = null
+    for (const wake of feed.waiters.splice(0)) wake()
+  })
+  req.on('close', () => { if (feed.req === req) feed.req = null })
+  feed.req = req
+  feed.error = null
+}
+
+async function liveFrame(cam, request, response) {
+  const params = new URL(request.url ?? '/', 'http://localhost').searchParams
+  const after = Number(params.get('after')) || 0
+  const fps = Math.min(25, Math.max(1, Math.round(Number(params.get('fps')) || 5)))
+  let feed = feeds.get(cam.id)
+  if (!feed) {
+    feed = { cam, req: null, frame: null, seq: 0, at: 0, wantedAt: 0, waiters: [], fps, error: null }
+    feeds.set(cam.id, feed)
+  }
+  feed.wantedAt = Date.now()
+  if (feed.fps !== fps) {
+    feed.fps = fps
+    stopFeed(feed)
+  }
+  if (!feed.req) startFeed(cam, feed)
+  // Wait (up to 4 s) for a picture newer than the one the page has.
+  if (!(feed.frame && feed.seq > after)) {
+    await new Promise((resolve) => {
+      const t = setTimeout(resolve, 4_000)
+      feed.waiters.push(() => { clearTimeout(t); resolve() })
+    })
+  }
+  if (!(feed.frame && feed.seq > after)) {
+    return sendJson(response, 504, { error: feed.error ? `${cam.label}: ${feed.error}` : `${cam.label}: no new picture yet` })
+  }
+  response.writeHead(200, {
+    'Content-Type': 'image/jpeg',
+    'Cache-Control': 'no-store',
+    'X-Frame-Seq': String(feed.seq),
+    'X-Frame-Age': String(Date.now() - feed.at),
+  })
+  response.end(feed.frame)
+}
+
 // Passes a camera's MJPEG live stream (port 81) through to the browser.
 function proxyStream(cam, request, response) {
   // ?fps=N is passed on: the camera caps the stream at that frame rate.
   const fps = Number(new URL(request.url ?? '/', 'http://localhost').searchParams.get('fps'))
   const query = fps >= 1 && fps <= 25 ? `?fps=${Math.round(fps)}` : ''
   const streamPath = viaCam(cam) ? '/b/stream' : '/stream'
-  const upstream = http.get(`http://${hostOf(cam)}:81${streamPath}${query}`, { timeout: 5_000 }, (camResponse) => {
+  const upstream = http.get(`http://${hostOf(cam)}:${streamPort(cam)}${streamPath}${query}`, { timeout: 5_000 }, (camResponse) => {
     upstream.setTimeout(0) // connected: a stream is allowed to run for hours
     response.writeHead(camResponse.statusCode ?? 502, {
       'Content-Type': camResponse.headers['content-type'] ?? 'multipart/x-mixed-replace',
@@ -734,6 +830,12 @@ async function handle(request, response) {
     return sendJson(response, 200, results.map((result, i) => (result.status === 'fulfilled'
       ? { cam: cameras[i].id, ok: true, capture: result.value }
       : { cam: cameras[i].id, ok: false, error: `${cameras[i].name}: ${result.reason.message}` })))
+  }
+
+  if ((match = route.match(/^GET \/api\/cameras\/(\d+)\/frame$/))) {
+    const cam = findCamera(match[1])
+    if (!cam) return sendJson(response, 404, { error: `No camera ${match[1]}` })
+    return liveFrame(cam, request, response)
   }
 
   if ((match = route.match(/^GET \/api\/cameras\/(\d+)\/stream$/))) {

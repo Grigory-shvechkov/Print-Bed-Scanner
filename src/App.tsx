@@ -9,10 +9,13 @@ import './App.css'
 const FPS_CHOICES = [5, 10, 15, 20]
 
 function App() {
-  const [fps, setFps] = useState(() => Number(localStorage.getItem('liveFps')) || 10)
+  // Which camera the Carriage panel's live preview is showing (null = none).
+  // Only one camera is live at a time; the other camera's card goes dark.
+  const [liveCam, setLiveCam] = useState<number | null>(null)
+  const [fps, setFps] = useState(() => Number(localStorage.getItem('liveFps2')) || 5)
   const pickFps = (n: number) => {
     setFps(n)
-    localStorage.setItem('liveFps', String(n))
+    localStorage.setItem('liveFps2', String(n))
   }
 
   return (
@@ -26,9 +29,9 @@ function App() {
           </button>
         ))}
       </div>
-      <CarriagePanel fps={fps} />
+      <CarriagePanel fps={fps} onLiveCam={setLiveCam} />
       <PrintersPanel />
-      <CameraPanel fps={fps} />
+      <CameraPanel liveCam={liveCam} />
     </main>
   )
 }

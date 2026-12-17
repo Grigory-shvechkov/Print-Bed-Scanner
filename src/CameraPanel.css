@@ -218,3 +218,29 @@
 }
 
 
+
+/* Another camera's live preview is running: this card stays dark on purpose. */
+.camera-card__dark {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px;
+  background: #000;
+  color: #ddd;
+  text-align: center;
+  font-size: 13px;
+}
+
+.camera-card__dark strong {
+  font-size: 16px;
+  color: #fff;
+}
+
+.camera-card__live {
+  color: #e5484d;
+  font-weight: 600;
+}

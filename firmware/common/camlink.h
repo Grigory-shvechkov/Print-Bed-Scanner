@@ -389,6 +389,26 @@ static void camLinkRegisterStreamHandlers(httpd_handle_t srv) {
   httpd_register_uri_handler(srv, &streamUri);
 }
 
+// Cam B's live view also gets its own server on port 82. A server answers one
+// request at a time, so with Cam A's and Cam B's streams both on port 81 the
+// second one waited until the first stopped. With port 82, both play at once.
+static httpd_handle_t bStreamServer = NULL;
+static void camLinkStartStreamServer() {
+  httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+  config.server_port = 82;
+  config.ctrl_port = 32770; // 32768 and 32769 are taken by ports 80 and 81
+  config.max_uri_handlers = 2;
+  config.lru_purge_enable = true;
+  esp_err_t err = httpd_start(&bStreamServer, &config);
+  if (err == ESP_OK) {
+    static httpd_uri_t streamUri = {"/b/stream", HTTP_GET, bStreamHandler, NULL};
+    httpd_register_uri_handler(bStreamServer, &streamUri);
+    LOGI("Cam B stream server running on port 82");
+  } else {
+    LOGE("Cam B stream server failed to start (port 82): %s", esp_err_to_name(err));
+  }
+}
+
 static void camLinkInfoJson(char *out, size_t size) {
   snprintf(out, size, ",\"camBLink\":%s,\"camBLinkOk\":%lu,\"camBLinkFail\":%lu", camBLinkAlive() ? "true" : "false",
            (unsigned long)linkOk, (unsigned long)linkFail);

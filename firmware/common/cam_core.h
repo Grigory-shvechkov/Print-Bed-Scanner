@@ -260,11 +260,23 @@ static void flushFrames() {
   }
 }
 
-// Sets the picture size; call with camLock held.
+// Live-view frames are compressed harder than snapshots (0-63, higher =
+// smaller file): quality 30 is about a third of the bytes of 12, so the live
+// view keeps moving on a slow, busy Wi-Fi (2026-12-17). Snapshots stay sharp.
+#ifndef CAM_XCLK_HZ
+#define CAM_XCLK_HZ 10000000
+#endif
+#ifndef STREAM_JPEG_QUALITY
+#define STREAM_JPEG_QUALITY 30
+#endif
+static int snapQuality = 12; // set in initCamera
+
+// Sets the picture size (and its JPEG quality); call with camLock held.
 static void useSize(framesize_t size) {
   if (size == curSize) return;
   sensor_t *s = esp_camera_sensor_get();
   if (s && s->set_framesize(s, size) == 0) {
+    s->set_quality(s, size == snapSize ? snapQuality : STREAM_JPEG_QUALITY);
     curSize = size;
     flushFrames();
   }
@@ -626,10 +638,14 @@ static bool initCamera() {
   config.pin_sccb_scl = SIOC_GPIO_NUM;
   config.pin_pwdn = PWDN_GPIO_NUM;
   config.pin_reset = RESET_GPIO_NUM;
-  config.xclk_freq_hz = 20000000;
+  // 10 MHz camera clock: the OV3660 runs steadier below 20 MHz, and a slower
+  // clock makes the board quieter for the Wi-Fi antenna next to it (Cam B
+  // sits ~25 mm from Cam A's antenna). Plenty for 320x240 at 5-10 fps.
+  config.xclk_freq_hz = CAM_XCLK_HZ;
   config.pixel_format = PIXFORMAT_JPEG;
   // GRAB_WHEN_EMPTY: the camera pauses when its frame buffers are full instead
-  // of overflowing them ("cam_hal: FB-OVF" spam with GRAB_LATEST).
+  // of overflowing them ("cam_hal: FB-OVF" spam with GRAB_LATEST, tried again
+  // and kept out 2026-12-17). Pausing also keeps an idle camera quieter.
   config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
 
   if (psramFound()) {
@@ -650,6 +666,7 @@ static bool initCamera() {
 
   esp_log_level_set("cam_hal", ESP_LOG_ERROR);
   snapSize = curSize = config.frame_size;
+  snapQuality = config.jpeg_quality;
   if (!camLock) camLock = xSemaphoreCreateMutex();
   esp_err_t err = esp_camera_init(&config);
   if (err != ESP_OK) {

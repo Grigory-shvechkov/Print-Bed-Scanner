@@ -11,34 +11,22 @@ import {
   snapAll,
   snapCamera,
 } from './cameraApi'
-import LiveView from './LiveView'
 import './CameraPanel.css'
 
 type Message = { text: string; kind: 'ok' | 'error' }
 
 const POLL_MS = 3000
-const LIVE_VIEW_MS = 60_000 // live view turns itself off after this, to keep Wi-Fi quiet
 
 // Each page load starts with a clean slate: only photos taken since the page
 // was opened are shown. The files themselves stay in the captures folder.
 const PAGE_OPENED = Date.now()
 const sinceOpened = (list: Capture[]) => list.filter((c) => c.takenAt >= PAGE_OPENED - 1000)
 
-function CameraPanel({ fps }: { fps: number }) {
+function CameraPanel({ liveCam = null }: { liveCam?: number | null }) {
   const [cameras, setCameras] = useState<Camera[] | null>(null)
   const [captures, setCaptures] = useState<Capture[]>([])
-  const [live, setLive] = useState<Record<number, boolean>>({})
-
-  // Live view switches itself off after a minute: while it's on, the camera
-  // sends pictures nonstop (320x240, up to 5 a second).
-  useEffect(() => {
-    const on = Object.entries(live).filter(([, v]) => v).map(([k]) => k)
-    if (!on.length) return
-    const t = setTimeout(() => {
-      setLive((l) => Object.fromEntries(Object.entries(l).map(([k, v]) => [k, on.includes(k) ? false : v])))
-    }, LIVE_VIEW_MS)
-    return () => clearTimeout(t)
-  }, [live])
+  // Snapshots only on these cards (2026-12-17): the one live preview is in
+  // the Carriage panel, one camera at a time, to keep Cam A's Wi-Fi quiet.
   const [backendError, setBackendError] = useState<string | null>(null)
   const [busy, setBusy] = useState<Record<string, boolean>>({})
   const [messages, setMessages] = useState<Record<string, Message>>({})
@@ -127,7 +115,7 @@ function CameraPanel({ fps }: { fps: number }) {
       }
     })
 
-  // Turns this camera's picture another 90 degrees clockwise: live view at
+  // Turns this camera's picture another 90 degrees clockwise: photos at
   // once, photos saved from now on.
   const rotate = (cam: Camera) =>
     run(`rotate${cam.id}`, async () => {
@@ -135,7 +123,7 @@ function CameraPanel({ fps }: { fps: number }) {
       try {
         await setCameraRotation(cam.id, next)
         setCameras((list) => list && list.map((c) => (c.id === cam.id ? { ...c, rotation: next } : c)))
-        setMessage(String(cam.id), { kind: 'ok', text: `Turned ${next}° (live view and new photos)` })
+        setMessage(String(cam.id), { kind: 'ok', text: `Turned ${next}° (new photos)` })
       } catch (error) {
         setMessage(String(cam.id), { kind: 'error', text: (error as Error).message })
       }
@@ -174,13 +162,20 @@ function CameraPanel({ fps }: { fps: number }) {
     })
 
   const anyBusy = Object.values(busy).some(Boolean)
+  const liveCamInfo = cameras?.find((c) => c.id === liveCam)
+  const liveName = liveCamInfo ? (liveCamInfo.label ?? liveCamInfo.name) : `camera ${liveCam}`
   const noneOnline = cameras !== null && cameras.every((cam) => !cam.online)
 
   return (
     <section className="cameras">
       <div className="cameras__header">
         <h2>Cameras</h2>
-        <button className="cameras__primary" onClick={snapBoth} disabled={anyBusy || !cameras?.length}>
+        <button
+          className="cameras__primary"
+          onClick={snapBoth}
+          disabled={anyBusy || !cameras?.length || liveCam !== null}
+          title={liveCam !== null ? `Stop ${liveName}'s live preview first` : undefined}
+        >
           {busy.all ? 'Snapping…' : 'Snap all cameras'}
         </button>
         {messages.all && <span className={`cameras__msg cameras__msg--${messages.all.kind}`}>{messages.all.text}</span>}
@@ -229,8 +224,13 @@ function CameraPanel({ fps }: { fps: number }) {
               </header>
 
               <div className="camera-card__view">
-                {live[cam.id] ? (
-                  <LiveView id={cam.id} name={cam.name} rotation={cam.rotation ?? 0} fps={fps} />
+                {liveCam !== null && liveCam !== cam.id ? (
+                  // Another camera is live: this one stays dark on purpose, so
+                  // only one camera uses Cam A's Wi-Fi at a time.
+                  <div className="camera-card__dark">
+                    <strong>Showing {liveName} only</strong>
+                    <span>{cam.label ?? cam.name} is paused while {liveName}'s live preview runs</span>
+                  </div>
                 ) : latest ? (
                   <a href={latest.url} target="_blank" rel="noreferrer">
                     <img src={latest.url} alt={`Latest photo from ${cam.name}`} />
@@ -239,7 +239,10 @@ function CameraPanel({ fps }: { fps: number }) {
                   <span className="camera-card__empty">No photo yet</span>
                 )}
               </div>
-              {!live[cam.id] && latest && (
+              {liveCam === cam.id && (
+                <p className="camera-card__caption camera-card__live">● Live in the Carriage panel preview</p>
+              )}
+              {latest && (liveCam === null || liveCam === cam.id) && (
                 <p className="camera-card__caption">Last photo: {new Date(latest.takenAt).toLocaleString()}</p>
               )}
 
@@ -247,16 +250,10 @@ function CameraPanel({ fps }: { fps: number }) {
                 <button
                   className="cameras__primary"
                   onClick={() => snapOne(cam)}
-                  disabled={anyBusy || !cam.online}
+                  disabled={anyBusy || !cam.online || (liveCam !== null && liveCam !== cam.id)}
+                  title={liveCam !== null && liveCam !== cam.id ? `Stop ${liveName}'s live preview first` : undefined}
                 >
                   {busy[String(cam.id)] ? 'Snapping…' : 'Snap'}
-                </button>
-                <button
-                  onClick={() => setLive((l) => ({ ...l, [cam.id]: !l[cam.id] }))}
-                  disabled={!cam.online && !live[cam.id]}
-                  title="Live picture for lining up the arm; turns itself off after 1 minute"
-                >
-                  {live[cam.id] ? 'Stop live view' : 'Live view (1 min)'}
                 </button>
                 <button
                   onClick={() => rotate(cam)}
@@ -269,7 +266,7 @@ function CameraPanel({ fps }: { fps: number }) {
                   onClick={() => mirror(cam)}
                   disabled={busy[`mirror${cam.id}`] || !cam.online}
                   className={cam.mirror ? 'camera-card__light--on' : undefined}
-                  title="Mirror the picture left-right (live view and new photos)"
+                  title="Mirror the picture left-right (new photos)"
                 >
                   Mirror ⇆
                 </button>

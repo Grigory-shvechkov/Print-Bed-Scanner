@@ -15,7 +15,7 @@ const BLE_POLL_MOVING_MS = 1000 // each status reply is ~10 radio writes; fewer 
 
 type Message = { text: string; kind: 'ok' | 'error' }
 
-function CarriagePanel({ fps }: { fps: number }) {
+function CarriagePanel({ fps, onLiveCam }: { fps: number; onLiveCam?: (id: number | null) => void }) {
   const [message, setMessage] = useState<Message | null>(null)
   const [log, setLog] = useState<LogLine[]>([])
   const [speedMm, setSpeedMm] = useState<number | null>(null) // slider value while dragging
@@ -46,6 +46,11 @@ function CarriagePanel({ fps }: { fps: number }) {
     return () => clearTimeout(t)
   }, [preview, previewCam])
   const shownCam = cams.find((c) => c.id === previewCam)
+  const liveId = preview && shownCam ? shownCam.id : null
+  useEffect(() => {
+    onLiveCam?.(liveId)
+  }, [liveId, onLiveCam])
+  useEffect(() => () => onLiveCam?.(null), [onLiveCam]) // panel gone: nothing live
 
   // Optional direct Bluetooth link to the Nano (shared with the printer
   // cards, see nanoBle.ts). Commands and status go only over

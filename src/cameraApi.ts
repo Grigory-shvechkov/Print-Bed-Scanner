@@ -66,6 +66,7 @@ export const getCaptures = (limit = 60) => request<Capture[]>(`/api/captures?lim
 export const snapCamera = (id: number) => request<Capture>(`/api/cameras/${id}/snap`, 'POST')
 export const snapAll = () => request<SnapAllResult[]>('/api/snap-all', 'POST')
 export const streamUrl = (id: number) => `/api/cameras/${id}/stream`
+export const frameUrl = (id: number) => `/api/cameras/${id}/frame`
 export type LightResult = { cam: number; ok: true; level: number } | { cam: number; ok: false; error: string }
 export const setCameraRotation = (id: number, rotation: number) =>
   request<{ cam: number; rotation: number }>(`/api/cameras/${id}/rotation`, 'POST', { rotation })
