@@ -41,7 +41,11 @@ This project has two PlatformIO environments. Choose one with the environment sw
 1. **Cameras:** give each camera its own number. In `platformio.ini`, set `-DCAM_ID=1` and upload to the first camera, then change it to `-DCAM_ID=2` for the second camera, and so on (1–8). Each camera creates its own Wi-Fi network, `ESP32-CAM-<number>`.
 2. **Nano:** switch to the `nano33ble` environment and upload.
 3. **Group number:** `LIGHT_GROUP` under `[common]` in `platformio.ini` must be the same on every board. If someone nearby runs this same code, choose a different number so your Nano doesn't control their cameras.
-4. *(Optional)* Wire a push button between **D2** and **GND** on the Nano. Each press turns all the lights on or off.
+4. *(Optional)* Wire a push button between **D9** and **GND** on the Nano. Each press turns all the lights on or off. (D2 is taken by the stepper driver's EN pin.)
+
+### Carriage and arm
+
+The same Nano also drives the carriage stepper (A4988: EN = D2, STEP = D3, DIR = D4) and the arm servo (D5). Pins, wiring and every command are listed at the top of [src/nano/carriage.cpp](src/nano/carriage.cpp). The VCarriage Control web page works with this firmware over **USB** (Connect USB). Close the PlatformIO Serial Monitor first, because only one program can use the port. Typing `?` or `help` lists both the carriage and the light commands.
 
 The Nano's orange LED stays on when it has heard at least one camera recently, and blinks when it hasn't heard any.
 

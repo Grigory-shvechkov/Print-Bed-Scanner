@@ -1,4 +1,7 @@
-// Arduino Nano 33 BLE: wireless light controller for the ESP32-CAMs.
+// Arduino Nano 33 BLE: controls the whole machine.
+//   * Carriage stepper (A4988) and arm servo: see carriage.cpp for pins and
+//     commands. The VCarriage Control web page drives these over USB.
+//   * Camera lights, wirelessly (below).
 //
 // The Nano broadcasts the wanted brightness of every camera about 10 times a
 // second. The cameras listen and set their flash LED. There are no Bluetooth
@@ -8,7 +11,7 @@
 // broadcasts, so it can show which cameras are on and whether they've
 // applied the latest command.
 //
-// Control (Serial Monitor at 115200 baud, or the button on D2 to GND):
+// Light control (Serial Monitor at 115200 baud, or the button on D9 to GND):
 //   on | off | toggle          all cameras
 //   <0-100>                    brightness in percent for all cameras, e.g. "40"
 //   <cam> on|off|<0-100>       one camera, e.g. "2 on" or "1 25"
@@ -25,6 +28,7 @@
 #include "utility/HCI.h" // low-level access, only for error diagnostics
 #include <stdarg.h>
 #include "light_protocol.h"
+#include "carriage.h"
 
 // ============================================================================
 // Settings
@@ -34,7 +38,7 @@
 #define DEBUG_LEVEL 2
 #endif
 
-const int BUTTON_PIN = 2;                     // button to GND, uses the internal pull-up
+const int BUTTON_PIN = 9;                     // button to GND, internal pull-up (D2 is the A4988 EN)
 const uint16_t CMD_ADV_INTERVAL = 160;        // command broadcast, 0.625 ms units (= 100 ms)
 const uint32_t STATUS_SCAN_EVERY_MS = 10000;  // how often to listen for camera status
 const uint32_t STATUS_SCAN_MS = 2500;         // how long each listen lasts
@@ -424,7 +428,8 @@ void updateScanning() {
 // ============================================================================
 
 void printHelp() {
-  Serial.println("Commands:");
+  carriagePrintHelp();
+  Serial.println("Light commands:");
   Serial.println("  on | off | toggle        all cameras");
   Serial.println("  <0-100>                  brightness % for all cameras, e.g. 40");
   Serial.println("  <cam> on|off|<0-100>     one camera, e.g. \"2 on\" or \"1 25\"");
@@ -443,11 +448,12 @@ bool isNumber(const String &s) {
 
 void handleCommand(String line) {
   line.trim();
-  line.toLowerCase();
   if (!line.length()) return;
+  if (carriageHandleLine(line)) return; // carriage / arm commands (see carriage.cpp)
+  line.toLowerCase();
   LOGD("Command: \"%s\"", line.c_str());
 
-  if (line == "help") { printHelp(); return; }
+  if (line == "help" || line == "?") { printHelp(); return; }
   if (line == "status") { printStatusReport(); return; }
   if (line == "scan") {
     Serial.println("---- every Bluetooth device heard in the next 10 s (commands paused meanwhile) ----");
@@ -493,22 +499,52 @@ void handleCommand(String line) {
     if (arg == "release") { levels[id - 1] = LP_LEVEL_UNSET; publish(why); return; }
     if (isNumber(arg)) { setLevel(id, constrain(arg.toInt(), 0, 100)); publish(why); return; }
   }
-  Serial.print("Unknown command \"");
-  Serial.print(line);
-  Serial.println("\"");
+  Serial.print("ERR unknown command: ");
+  Serial.println(line);
   printHelp();
 }
 
-void readSerial() {
+// Reads serial without blocking. While a carriage move runs, a '!' anywhere
+// in the incoming bytes stops it at once; everything else waits in the buffer
+// and runs after the move ends.
+void readSerial(bool moving) {
   static String buf;
   while (Serial.available()) {
     char ch = Serial.read();
-    if (ch == '\n' || ch == '\r') {
-      handleCommand(buf);
-      buf = "";
-    } else if (buf.length() < 40) {
-      buf += ch;
+    if (ch == '\r') ch = '\n';
+    if (moving && ch == '!') {
+      carriageStop();
+      continue;
     }
+    if (buf.length() < 256) buf += ch;
+  }
+  if (moving) return;
+  int nl;
+  while ((nl = buf.indexOf('\n')) >= 0) {
+    String line = buf.substring(0, nl);
+    buf.remove(0, nl + 1);
+    handleCommand(line);
+  }
+}
+
+// ============================================================================
+// Hooks for the carriage code (moves are blocking, see carriage.cpp)
+// ============================================================================
+
+// A move can last a long time (or forever, for "c"). Don't leave the light
+// broadcast paused by a status scan for that whole time.
+void carriageBeforeMove() {
+  if (scanning) advertiseCommand(); // ends the scan and resumes the broadcast
+}
+
+// Runs every 64 steps during a move: must be quick. Only STOP is acted on;
+// other commands, the button and status scans wait until the move ends.
+void carriageBackground() {
+  readSerial(true);
+  static uint32_t lastPoll = 0;
+  if (millis() - lastPoll >= 20) { // BLE.poll() is slow; not on every call
+    lastPoll = millis();
+    BLE.poll();
   }
 }
 
@@ -565,6 +601,7 @@ void printResetReason() {
 }
 
 void setup() {
+  carriageSetup(); // first, so the stepper driver and servo pins are set right away
   Serial.begin(115200);
   uint32_t t0 = millis();
   while (!Serial && millis() - t0 < 2000) {} // give the Serial Monitor a moment to attach
@@ -597,7 +634,8 @@ void setup() {
 
 void loop() {
   BLE.poll();
-  readSerial();
+  readSerial(false);
+  carriageLoop();
   readButton();
   updateScanning();
   if (!scanning && !broadcastOk && millis() - lastAdvertiseMs > 1000) {
