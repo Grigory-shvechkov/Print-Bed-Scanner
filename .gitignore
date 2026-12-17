@@ -8,6 +8,7 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
+captures
 dist
 dist-ssr
 *.local
@@ -24,3 +25,10 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Firmware: Wi-Fi name/password and control password
+firmware/wifi_config.h
+
+# Written by the backend while it runs (per-machine state)
+camera_settings.json
+printer_positions.json

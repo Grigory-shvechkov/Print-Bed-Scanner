@@ -1,0 +1,13 @@
+[
+  { "name": "Tigress", "model": "MK4", "ip": "192.168.11.1", "shelf": null, "marker": null },
+  { "name": "Nick", "model": "MK4", "ip": "192.168.11.2", "shelf": null, "marker": null },
+  { "name": "Tony", "model": "MK4", "ip": "192.168.11.3", "shelf": null, "marker": null },
+
+  { "name": "Nemo", "model": "MK3", "ip": "192.168.12.1", "shelf": null, "marker": null },
+  { "name": "Pochita", "model": "MK3", "ip": "192.168.12.2", "shelf": null, "marker": null },
+  { "name": "Charmander", "model": "MK3", "ip": "192.168.12.3", "shelf": null, "marker": null },
+  { "name": "Lorax", "model": "MK3", "ip": "192.168.12.4", "shelf": null, "marker": null },
+
+  { "name": "Simba", "model": "CORE 1", "ip": "192.168.10.1", "shelf": null, "marker": null },
+  { "name": "Foxy", "model": "CORE 1", "ip": "192.168.10.2", "shelf": null, "marker": null }
+]

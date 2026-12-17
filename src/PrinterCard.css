@@ -50,3 +50,69 @@
 .status-light--error {
   background: #e6a700;
 }
+.printer-card__image a {
+  display: contents;
+}
+
+.printer-card__status .status-light {
+  flex: none;
+}
+
+.printer-card__details {
+  margin-top: 10px;
+  font-size: 14px;
+  line-height: 150%;
+}
+
+.printer-card__details p {
+  margin: 0;
+}
+
+.printer-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.printer-card__actions button,
+.printer-card__actions select {
+  font: inherit;
+  font-size: 14px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-h);
+  cursor: pointer;
+}
+
+.printer-card__actions button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.printer-card__actions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.printer-card__actions button.printer-card__primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.printer-card__msg {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.printer-card__msg--ok {
+  color: #22a447;
+}
+
+.printer-card__msg--error {
+  color: #d93838;
+}

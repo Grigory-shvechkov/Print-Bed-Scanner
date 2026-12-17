@@ -1,0 +1,220 @@
+.cameras {
+  padding: 0 24px 40px;
+  text-align: left;
+}
+
+.cameras__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  margin: 8px 0 16px;
+}
+
+.cameras__header h2 {
+  margin: 0;
+}
+
+.cameras button {
+  font: inherit;
+  font-size: 15px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-h);
+  cursor: pointer;
+}
+
+.cameras button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.cameras button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.cameras button.cameras__primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.cameras__msg {
+  margin: 8px 0 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.cameras__header .cameras__msg {
+  margin: 0;
+}
+
+.cameras__msg--ok {
+  color: #22a447;
+}
+
+.cameras__msg--error {
+  color: #d93838;
+}
+
+.cameras__alert {
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 1px solid #e6a700;
+  border-radius: 8px;
+  font-size: 15px;
+}
+
+.cameras__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 16px;
+}
+
+.camera-card {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.camera-card__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-bottom: 12px;
+}
+
+.camera-card__top h3 {
+  margin: 0;
+  color: var(--text-h);
+  font-weight: 500;
+}
+
+.camera-card__where {
+  flex-basis: 100%;
+  font-size: 13px;
+  font-family: var(--mono);
+}
+
+.camera-card__view {
+  aspect-ratio: 4 / 3;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--code-bg);
+}
+
+.camera-card__view a {
+  display: contents;
+}
+
+.camera-card__view img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.camera-card__empty {
+  font-size: 14px;
+}
+
+.camera-card__caption {
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.camera-card__buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.cameras__gallery-title {
+  margin: 32px 0 12px;
+  color: var(--text-h);
+  font-weight: 500;
+}
+
+.cameras__gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+}
+
+.cameras__gallery figure {
+  margin: 0;
+}
+
+.cameras__gallery img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 6px;
+  background: var(--code-bg);
+  display: block;
+}
+
+.cameras__gallery figcaption {
+  margin-top: 4px;
+  font-size: 12px;
+  font-family: var(--mono);
+}
+
+/* Same look as the printer card's status light. */
+.cameras .status-light {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.cameras .status-light--online {
+  background: #22a447;
+}
+
+.cameras .status-light--offline {
+  background: #d93838;
+}
+
+.camera-card__id {
+  font-size: 13px;
+  font-family: var(--mono);
+}
+
+.camera-card__light {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 14px;
+}
+
+.camera-card__light span {
+  margin-right: 4px;
+}
+
+.cameras .camera-card__light button {
+  padding: 4px 10px;
+  font-size: 14px;
+}
+
+.cameras .camera-card__light button.camera-card__light--on {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+/* "Both lights" row under the header: sets every camera's white flash LED. */
+.cameras__lights {
+  margin: 0 0 16px;
+}
+
+.cameras__lights .cameras__msg {
+  margin: 0 0 0 6px;
+}
+
+

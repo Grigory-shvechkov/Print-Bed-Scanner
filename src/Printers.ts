@@ -1,20 +1,14 @@
-type Printer = {
-    name: string
-    model: string
-    ip: string
-    shelf: string | null
+// The printer list lives in printers.json (repo root) so the backend can read
+// it too. "shelf" and "marker" are for later: marker = the id of the alignment
+// symbol stuck on that printer, which the camera will look for.
+import printerList from '../printers.json'
+
+export type Printer = {
+  name: string
+  model: string
+  ip: string
+  shelf: string | null
+  marker: number | string | null
 }
 
-export const printers: Printer[] = [
-    {name: "Tigress", model: "MK4",ip: "192.168.11.1", shelf: null},
-    {name: "Nick", model: "MK4",ip: "192.168.11.2", shelf: null},
-    {name: "Tony", model: "MK4",ip: "192.168.11.3", shelf: null},
-
-    {name: "Nemo", model: "MK3",ip: "192.168.12.1", shelf: null},
-    {name: "Pochita", model: "MK3",ip: "192.168.12.2", shelf: null},
-    {name: "Charmander", model: "MK3",ip: "192.168.12.3", shelf: null},
-    {name: "Lorax", model: "MK3",ip: "192.168.12.4", shelf: null},
-    
-    {name: "Simba", model: "CORE 1",ip: "192.168.10.1", shelf: null},
-    {name: "Foxy", model: "CORE 1",ip: "192.168.10.2", shelf: null}
-]
+export const printers: Printer[] = printerList

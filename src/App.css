@@ -1,0 +1,36 @@
+/* "Live preview speed" row at the top: one frame-rate setting for every
+   live preview on the page (Carriage panel and camera cards). */
+.app__fps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0 0 20px;
+  font-size: 14px;
+}
+
+.app__fps span {
+  margin-right: 4px;
+  opacity: 0.8;
+}
+
+.app__fps button {
+  font: inherit;
+  font-size: 14px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-h);
+  cursor: pointer;
+}
+
+.app__fps button:hover {
+  border-color: var(--accent);
+}
+
+.app__fps button.app__fps--on {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}

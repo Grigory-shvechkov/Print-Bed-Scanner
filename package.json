@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "backend": "node --env-file=printer_keys.env Backend\\server.js"
+    "backend": "node --env-file-if-exists=printer_keys.env Backend/server.js"
   },
   "dependencies": {
     "digest-fetch": "^3.1.1",
