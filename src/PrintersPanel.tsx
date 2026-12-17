@@ -83,9 +83,6 @@ function PrintersPanel({ refreshKey = 0 }: { refreshKey?: number }) {
               statusText={p.status === 'online' && p.state ? p.state.toLowerCase() : p.status}
               isPrinting={p.isPrinting}
               imageUrl={p.lastScan?.url}
-              // Cam B hangs upside down on the head: turn its snapshots the
-              // right way up on the card (screen only; the saved file is as taken).
-              imageRotate={p.lastScan?.cam === 2 ? 180 : 0}
               details={
                 <>
                   <p>{p.model} · <code>{p.ip}</code></p>
