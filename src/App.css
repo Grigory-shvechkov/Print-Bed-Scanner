@@ -34,3 +34,13 @@
   border-color: var(--accent);
   background: var(--accent-bg);
 }
+
+/* Refresh button, at the end of the top row. */
+.app__fps button.app__refresh {
+  margin-left: 12px;
+}
+
+.app__fps button.app__refresh:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}

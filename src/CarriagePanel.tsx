@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { type CarriageStat, type LogLine, STEPS_PER_MM } from './carriageApi'
-import { bleLink, bleSupported, parseStat } from './nanoBle'
+import { bleLink, bleSupported, mergeStat, parseStat, statComplete } from './nanoBle'
 import { type Camera, getCameras } from './cameraApi'
 import LiveView from './LiveView'
 import './CarriagePanel.css'
@@ -15,10 +15,27 @@ const BLE_POLL_MOVING_MS = 1000 // each status reply is ~10 radio writes; fewer 
 
 type Message = { text: string; kind: 'ok' | 'error' }
 
-function CarriagePanel({ fps, onLiveCam }: { fps: number; onLiveCam?: (id: number | null) => void }) {
+function CarriagePanel({
+  fps,
+  onLiveCam,
+  refreshKey = 0,
+}: {
+  fps: number
+  onLiveCam?: (id: number | null) => void
+  refreshKey?: number
+}) {
   const [message, setMessage] = useState<Message | null>(null)
   const [log, setLog] = useState<LogLine[]>([])
-  const [speedMm, setSpeedMm] = useState<number | null>(null) // slider value while dragging
+  // Speed slider: the value you picked stays on screen until the Nano's STAT
+  // reports it (during a move the Nano keeps "v" until the move ends, so the
+  // old value used to come back in the meantime).
+  const [speedMm, setSpeedMm] = useState<number | null>(null)
+  const speedTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const speedSentAt = useRef(0)
+  // Left/Right toggle: click once to start, click the same button (or Stop)
+  // to stop. Which way it was started, and when.
+  const [going, setGoing] = useState<'left' | 'right' | null>(null)
+  const goingAt = useRef(0)
   const [armSpeed, setArmSpeed] = useState<number | null>(null)
   const [hoverMm, setHoverMm] = useState<number | null>(null)
   // Rail length in steps: learned from "Find right end" (the Nano reports the
@@ -39,7 +56,7 @@ function CarriagePanel({ fps, onLiveCam }: { fps: number; onLiveCam?: (id: numbe
       stopped = true
       clearInterval(t)
     }
-  }, [])
+  }, [refreshKey])
   useEffect(() => {
     if (!preview) return
     const t = setTimeout(() => setPreview(false), PREVIEW_MS)
@@ -57,12 +74,35 @@ function CarriagePanel({ fps, onLiveCam }: { fps: number; onLiveCam?: (id: numbe
   // Bluetooth; the camera data wires to the Nano are not used.
   const [bleState, setBleState] = useState<'off' | 'connecting' | 'on'>('off')
   const [bleStat, setBleStat] = useState<CarriageStat | null>(null)
+  const [bleStatAt, setBleStatAt] = useState(0) // when the last good STAT arrived
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [])
   const bleLive = bleState === 'on' && !!bleStat
+  // No false "moving": a STAT older than 4 s says nothing about now (the
+  // Nano's answers can get cut during a long move and thrown away).
+  const statFresh = now - bleStatAt < 4000
 
   const stat = bleLive ? bleStat : null
-  const moving = stat?.mv === 1
+  const moving = stat?.mv === 1 && statFresh
   const homed = stat?.homed === 1
   const linkOk = bleLive
+
+  // A Left/Right move that ended by itself (limit switch): buttons back to normal.
+  useEffect(() => {
+    if (going && stat && stat.mv === 0 && Date.now() - goingAt.current > 2500) setGoing(null)
+  }, [stat, going])
+
+  // The Nano now reports the speed that was picked: stop overriding it.
+  // Give up after 20 s if it never does (e.g. Bluetooth dropped), but not
+  // while a move is still running.
+  useEffect(() => {
+    if (speedMm === null || !stat) return
+    if (Math.round(stat.vmax / STEPS_PER_MM) === speedMm) setSpeedMm(null)
+    else if (!moving && Date.now() - speedSentAt.current > 20_000) setSpeedMm(null)
+  }, [stat, speedMm, moving])
 
   // Adds Nano lines to the message box; a STAT line only when it changed.
   const addLog = useCallback((lines: LogLine[]) => {
@@ -101,7 +141,10 @@ function CarriagePanel({ fps, onLiveCam }: { fps: number; onLiveCam?: (id: numbe
     })
     const offLine = bleLink.onLine((line) => {
       const parsed = parseStat(line)
-      if (parsed) setBleStat(parsed)
+      if (parsed) {
+        setBleStat((old) => mergeStat(old, parsed))
+        if (statComplete(parsed)) setBleStatAt(Date.now())
+      }
       addLog([{ n: -1, t: Date.now(), text: `[BT] ${line}` }])
     })
     return () => {
@@ -130,7 +173,9 @@ function CarriagePanel({ fps, onLiveCam }: { fps: number; onLiveCam?: (id: numbe
   useEffect(() => {
     if (bleState !== 'on') return
     const ask = () =>
-      bleLink.send('p').then(
+      // A Scan drive is running: stay quiet (status requests during a long
+      // move overflow the Nano's Bluetooth queue and cut the answers).
+      bleLink.quiet ? undefined : bleLink.send('p').then(
         () => setBleWriteError(null),
         (error) => setBleWriteError((error as Error).message),
       )
@@ -161,6 +206,28 @@ function CarriagePanel({ fps, onLiveCam }: { fps: number; onLiveCam?: (id: numbe
     } catch (error) {
       setMessage({ kind: 'error', text: (error as Error).message })
     }
+  }
+
+  // Speed slider: sends the new speed 0.3 s after you stop moving it.
+  function pickSpeed(mm: number) {
+    setSpeedMm(mm)
+    if (speedTimer.current) clearTimeout(speedTimer.current)
+    speedTimer.current = setTimeout(() => {
+      speedSentAt.current = Date.now()
+      run(`v ${mm * STEPS_PER_MM}`, moving ? `speed ${mm} mm/s (starts after this move)` : `speed ${mm} mm/s`)
+    }, 300)
+  }
+
+  function toggleGo(dir: 'left' | 'right') {
+    if (going === dir) {
+      setGoing(null)
+      stop()
+      return
+    }
+    if (!canDrive || moving || going) return
+    setGoing(dir)
+    goingAt.current = Date.now()
+    run(dir === 'left' ? 'c -1' : 'c', dir === 'left' ? 'moving left (click again to stop)' : 'moving right (click again to stop)')
   }
 
   function sendArmSpeed() {
@@ -234,7 +301,15 @@ function CarriagePanel({ fps, onLiveCam }: { fps: number; onLiveCam?: (id: numbe
         <span>Homed <strong>{stat ? (homed ? 'yes' : 'no') : '–'}</strong></span>
         <span>Arm <strong>{stat ? `${Math.round(stat.sa)}°` : '–'}</strong></span>
         <span>Switches <strong>L {stat?.limL ? 'pressed' : 'open'} · R {stat?.limR ? 'pressed' : 'open'}</strong></span>
-        <span>{moving ? <strong className="carriage__moving">Moving…</strong> : 'Stopped'}</span>
+        <span>
+          {moving ? (
+            <strong className="carriage__moving">Moving…</strong>
+          ) : bleLive && !statFresh ? (
+            `No clean status for ${Math.round((now - bleStatAt) / 1000)} s`
+          ) : (
+            'Stopped'
+          )}
+        </span>
       </div>
 
       <div className="carriage__controls">
@@ -260,7 +335,7 @@ function CarriagePanel({ fps, onLiveCam }: { fps: number; onLiveCam?: (id: numbe
           </div>
           <div className="carriage__preview-box">
             {preview && shownCam ? (
-              <LiveView id={shownCam.id} name={shownCam.name} rotation={shownCam.rotation ?? 0} fps={fps} />
+              <LiveView key={refreshKey} id={shownCam.id} name={shownCam.name} rotation={shownCam.rotation ?? 0} fps={fps} />
             ) : (
               <span className="carriage__preview-empty">Preview off</span>
             )}
@@ -305,16 +380,24 @@ function CarriagePanel({ fps, onLiveCam }: { fps: number; onLiveCam?: (id: numbe
           </div>
 
           <div className="carriage__row">
-            <button onClick={() => run('c -1', 'move left until the switch')} disabled={!canDrive || moving}>
-              ◀◀ Left
+            <button
+              className={going === 'left' ? 'carriage__hold--on' : undefined}
+              onClick={() => toggleGo('left')}
+              disabled={!canDrive || ((moving || going !== null) && going !== 'left')}
+            >
+              {going === 'left' ? '■ Stop' : '◀◀ Left'}
             </button>
-            <button className="carriage__stop-small" onClick={stop} disabled={!moving}>
+            <button className="carriage__stop-small" onClick={() => { setGoing(null); stop() }} disabled={!moving && !going}>
               Stop
             </button>
-            <button onClick={() => run('c', 'move right until the switch')} disabled={!canDrive || moving}>
-              Right ▶▶
+            <button
+              className={going === 'right' ? 'carriage__hold--on' : undefined}
+              onClick={() => toggleGo('right')}
+              disabled={!canDrive || ((moving || going !== null) && going !== 'right')}
+            >
+              {going === 'right' ? '■ Stop' : 'Right ▶▶'}
             </button>
-            <span className="carriage__hint">keeps going until Stop or a limit switch</span>
+            <span className="carriage__hint">click to start, click again to stop (stops at a limit switch too)</span>
           </div>
 
           <div className="carriage__row">
@@ -339,15 +422,7 @@ function CarriagePanel({ fps, onLiveCam }: { fps: number; onLiveCam?: (id: numbe
               max="100"
               value={speedMm ?? (stat ? Math.round(stat.vmax / STEPS_PER_MM) : 25)}
               disabled={!canDrive}
-              onChange={(e) => setSpeedMm(Number(e.target.value))}
-              onPointerUp={() => {
-                if (speedMm !== null) run(`v ${speedMm * STEPS_PER_MM}`, `speed ${speedMm} mm/s`)
-                setSpeedMm(null)
-              }}
-              onKeyUp={() => {
-                if (speedMm !== null) run(`v ${speedMm * STEPS_PER_MM}`, `speed ${speedMm} mm/s`)
-                setSpeedMm(null)
-              }}
+              onChange={(e) => pickSpeed(Number(e.target.value))}
             />
             <strong>{speedMm ?? (stat ? Math.round(stat.vmax / STEPS_PER_MM) : '–')} mm/s</strong>
           </div>

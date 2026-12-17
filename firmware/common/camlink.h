@@ -54,9 +54,58 @@ static size_t followerLen = 0;
 static uint32_t lastStreamFrameMs = 0;
 static uint32_t followerSent = 0;
 
+// Quiet mode (2026-12-17): Cam A's Wi-Fi slowed to ~1 fps whenever Cam B was
+// powered next to it, even with Cam B's radio off. So when nobody has asked
+// Cam B for a picture for a few seconds, it switches its camera chip fully
+// off (no camera clock, no picture data moving), and wakes it on the next
+// request (~0.5 s). Its CPU also runs at 80 MHz instead of 240.
+#ifndef CAMB_SLEEP_AFTER_MS
+#define CAMB_SLEEP_AFTER_MS 5000
+#endif
+static bool camAwake = true;
+static bool justWoke = false;
+static uint32_t lastUseMs = 0;
+
+static void followerSleep() {
+  esp_camera_deinit();
+  pinMode(PWDN_GPIO_NUM, OUTPUT);
+  digitalWrite(PWDN_GPIO_NUM, HIGH); // sensor power-down
+  camAwake = false;
+  LOGI("Camera asleep (quiet for Cam A's Wi-Fi)");
+}
+
+static bool followerWake() {
+  if (camAwake) return true;
+  uint32_t t0 = millis();
+  if (!initCamera()) return false;
+  sensor_t *s = esp_camera_sensor_get();
+  if (s) {
+    s->set_hmirror(s, flipH);
+    s->set_vflip(s, flipV);
+  }
+  camAwake = true;
+  justWoke = true;
+  LOGI("Camera awake in %lu ms", (unsigned long)(millis() - t0));
+  return true;
+}
+
 static void followerSendFrame(bool stream) {
   uint32_t t0 = millis();
+  lastUseMs = millis();
+  if (!followerWake()) {
+    captureFailures++;
+    Serial2.print("E camera did not wake\n");
+    return;
+  }
   xSemaphoreTake(camLock, portMAX_DELAY);
+  if (justWoke && !stream) {
+    // Let exposure settle after waking, or the snapshot comes out dark.
+    for (int i = 0; i < 4; i++) {
+      camera_fb_t *f = esp_camera_fb_get();
+      if (f) esp_camera_fb_return(f);
+    }
+  }
+  justWoke = false;
   if (stream) useSize(STREAM_FRAMESIZE);
   else if (curSize != snapSize) useSize(snapSize);
   else flushFrames(); // the waiting frame may be old: take a fresh one
@@ -96,10 +145,10 @@ static void followerHandle(char *line) {
     case 'M': {
       int h = 0, v = 0;
       sscanf(line + 1, "%d %d", &h, &v);
-      sensor_t *s = esp_camera_sensor_get();
+      flipH = h ? 1 : 0;
+      flipV = v ? 1 : 0;
+      sensor_t *s = camAwake ? esp_camera_sensor_get() : NULL; // asleep: applied on wake
       if (s) {
-        flipH = h ? 1 : 0;
-        flipV = v ? 1 : 0;
         s->set_hmirror(s, flipH);
         s->set_vflip(s, flipV);
       }
@@ -113,10 +162,10 @@ static void followerHandle(char *line) {
       char json[200];
       snprintf(json, sizeof(json),
                "I \"light\":%u,\"lightSetBy\":\"%s\",\"flipH\":%d,\"flipV\":%d,\"captureFailures\":%lu,"
-               "\"uptimeS\":%lu,\"freeHeapKb\":%lu,\"linkFramesSent\":%lu\n",
+               "\"uptimeS\":%lu,\"freeHeapKb\":%lu,\"linkFramesSent\":%lu,\"camAwake\":%s\n",
                percent, lightSourceName(source), flipH, flipV, (unsigned long)captureFailures,
                (unsigned long)(millis() / 1000), (unsigned long)(ESP.getFreeHeap() / 1024),
-               (unsigned long)followerSent);
+               (unsigned long)followerSent, camAwake ? "true" : "false");
       Serial2.print(json);
       break;
     }
@@ -139,8 +188,13 @@ static void camLinkFollowerLoop() {
       followerLen = 0; // junk with no newline: drop it
     }
   }
+  // Nobody asked for a picture for a while: camera fully off until next time.
+  if (camAwake && millis() - lastUseMs > CAMB_SLEEP_AFTER_MS) {
+    followerSleep();
+    return;
+  }
   // Nobody asked for live-view frames for 3 s: back to full size for snapshots.
-  if (curSize != snapSize && millis() - lastStreamFrameMs > 3000) {
+  if (camAwake && curSize != snapSize && millis() - lastStreamFrameMs > 3000) {
     xSemaphoreTake(camLock, portMAX_DELAY);
     useSize(snapSize);
     xSemaphoreGive(camLock);

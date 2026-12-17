@@ -272,3 +272,9 @@
   border-color: #e5484d !important;
   color: #e5484d !important;
 }
+
+/* Left/Right button while its move is running (it reads "Stop"). */
+.carriage__hold--on {
+  border-color: var(--accent) !important;
+  background: var(--accent-bg) !important;
+}

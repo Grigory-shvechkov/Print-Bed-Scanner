@@ -98,6 +98,17 @@
 #include <ArduinoBLE.h>
 BLEService        uartService("6E400001-B5A3-F393-E0A9-E50E24DCCA9E");
 BLECharacteristic rxChar("6E400002-B5A3-F393-E0A9-E50E24DCCA9E", BLEWrite | BLEWriteWithoutResponse, 20);
+// Every Bluetooth write is copied here the moment it arrives (event handler,
+// runs inside BLE.poll()). Until 2026-12-17 the sketch read rxChar's single
+// value after BLE.poll(), so when two writes came in between polls (the
+// page's status request and a Scan command), the second overwrote the first
+// and the command was lost: Scan's "s 180" never reached the arm.
+String bleRaw;
+void onRxWritten(BLEDevice, BLECharacteristic c) {
+  int len = c.valueLength();
+  const uint8_t* d = c.value();
+  if (bleRaw.length() < 512) for (int i = 0; i < len; i++) bleRaw += (char)d[i];
+}
 BLECharacteristic txChar("6E400003-B5A3-F393-E0A9-E50E24DCCA9E", BLENotify, 20);
 String bleIn;
 unsigned long lastBlePoll = 0;
@@ -519,11 +530,14 @@ const uint16_t BLE_Q_SIZE = 1024;
 char bleQ[BLE_Q_SIZE];
 uint16_t bleQHead = 0, bleQTail = 0;
 void bleQPut(const String& s) {
+  // Whole lines only: if the line doesn't fit, drop all of it. (Until
+  // 2026-12-17 it kept the start and dropped the rest, so a cut STAT ran into
+  // the next line and the page read old or wrong values, e.g. "still moving".)
+  uint16_t used = (bleQHead + BLE_Q_SIZE - bleQTail) % BLE_Q_SIZE;
+  if (s.length() >= (unsigned int)(BLE_Q_SIZE - 1 - used)) return;
   for (unsigned int i = 0; i < s.length(); i++) {
-    uint16_t next = (bleQHead + 1) % BLE_Q_SIZE;
-    if (next == bleQTail) return;               // full: drop the rest
     bleQ[bleQHead] = s[i];
-    bleQHead = next;
+    bleQHead = (bleQHead + 1) % BLE_Q_SIZE;
   }
 }
 // Sends up to one 20-byte chunk; keeps it queued if the radio is busy.
@@ -552,6 +566,14 @@ void emit(const String& line) {
   } else if (bleOk && BLE.connected() && txChar.subscribed()) {
     unsigned long tq = millis();                 // anything left from the move goes first
     while (bleQHead != bleQTail && millis() - tq < 200) { bleQSendOne(); BLE.poll(); }
+    // Still some left (the radio was slow): drop it rather than let old lines
+    // and this one go out mixed together. Whole lines were queued, so the page
+    // just misses a few old ones.
+    if (bleQHead != bleQTail) {
+      // Cut at the last line end already sent, so no half line goes out.
+      bleQTail = bleQHead;
+      txChar.writeValue((const uint8_t*)"\n", 1);   // close any half-sent line
+    }
     String s = line + "\n";
     // writeValue() returns 0 when the radio's send buffers are full; the
     // chunk is then lost (that garbled console lines). When idle, wait and
@@ -689,6 +711,26 @@ void handleLine(String line) {
 // so a queued command could block STOP during a long or continuous move.)
 // Arm commands (s...) and status (p) may run while the carriage moves;
 // everything else waits for the move to end.
+// Commands that move the carriage.
+bool isMotionLine(const String& line) {
+  String t = line; t.trim(); t.toLowerCase();
+  int sp = t.indexOf(' ');
+  String c = sp < 0 ? t : t.substring(0, sp);
+  return c == "m" || c == "g" || c == "r" || c == "c" || c == "hl" || c == "hr" || c == "ht";
+}
+
+// The waiting lines minus any motion commands.
+String withoutMotionLines(const String& lines) {
+  String out;
+  int start = 0, nl;
+  while ((nl = lines.indexOf('\n', start)) >= 0) {
+    String l = lines.substring(start, nl);
+    start = nl + 1;
+    if (!isMotionLine(l)) out += l + "\n";
+  }
+  return out;
+}
+
 bool runsDuringMove(const String& line) {
   String t = line; t.trim(); t.toLowerCase();
   return t.length() > 0 && (t[0] == 's' || t == "p");
@@ -698,11 +740,14 @@ bool runsDuringMove(const String& line) {
 // (taken out of the queue); other lines keep their order for later.
 void processLines(String& buf, bool moving) {
   if (buf.indexOf('\n') < 0) return;      // nothing complete yet (the usual case)
-  int start = 0, nl;
   String keep;
-  while ((nl = buf.indexOf('\n', start)) >= 0) {
-    String line = buf.substring(start, nl);
-    start = nl + 1;
+  int nl;
+  while ((nl = buf.indexOf('\n')) >= 0) {
+    String line = buf.substring(0, nl);
+    // Take the line out BEFORE running it: a move started by handleLine()
+    // reads this same buffer for new input, and must not see this line again
+    // (it would count as a newer motion command and stop its own move).
+    buf = buf.substring(nl + 1);
     if (moving && line == "!") {          // stop sent as a whole line (Cam A)
       stopRequested = true;
       demoLoop = false;
@@ -711,9 +756,15 @@ void processLines(String& buf, bool moving) {
       continue;
     }
     if (!moving || runsDuringMove(line)) handleLine(line);
+    else if (isMotionLine(line)) {
+      // Newest motion command wins (2026-12-17): stop the current move and
+      // drop any older motion commands still waiting; this one runs next.
+      stopRequested = true;
+      keep = withoutMotionLines(keep) + line + "\n";
+    }
     else keep += line + "\n";
   }
-  buf = keep + buf.substring(start);
+  buf = keep + buf;
 }
 
 // Adds one received character to a line buffer. If 256 characters pile up
@@ -769,11 +820,11 @@ void pollBle(bool moving) {
 #if ENABLE_BLE
   if (!bleOk) return;
   BLE.poll();
-  if (rxChar.written()) {
-    int len = rxChar.valueLength();
-    const uint8_t* d = rxChar.value();
-    for (int i = 0; i < len; i++) {
-      char c = (char)d[i];
+  if (bleRaw.length()) {
+    String raw = bleRaw;
+    bleRaw = "";
+    for (unsigned int i = 0; i < raw.length(); i++) {
+      char c = raw[i];
       if (moving && c == '!') {
         stopRequested = true;
         demoLoop = false;
@@ -829,6 +880,7 @@ void setup() {
     BLE.setLocalName("VCarriage");
     BLE.setDeviceName("VCarriage");
     BLE.setAdvertisedService(uartService);
+    rxChar.setEventHandler(BLEWritten, onRxWritten);
     uartService.addCharacteristic(rxChar);
     uartService.addCharacteristic(txChar);
     BLE.addService(uartService);

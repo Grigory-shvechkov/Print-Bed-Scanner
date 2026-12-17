@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import PrinterCard from './PrinterCard'
 import { type PrinterInfo, getPrinters, photoPrinter, savePosition } from './printerApi'
+import { setCameraLight } from './cameraApi'
 import { bleGoTo, bleLink } from './nanoBle'
 import './PrintersPanel.css'
+
+// Camera light level (percent) during a Scan.
+const SCAN_LIGHT = 50
 
 const POLL_MS = 10_000
 
@@ -17,7 +21,7 @@ function minutes(seconds: number | null) {
   return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`
 }
 
-function PrintersPanel() {
+function PrintersPanel({ refreshKey = 0 }: { refreshKey?: number }) {
   const [printers, setPrinters] = useState<PrinterInfo[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null) // printer name being saved or scanned
@@ -45,7 +49,7 @@ function PrintersPanel() {
       stopped = true
       clearTimeout(timer)
     }
-  }, [refresh])
+  }, [refresh, refreshKey])
 
   async function act(name: string, action: () => Promise<string>) {
     setBusy(name)
@@ -79,6 +83,9 @@ function PrintersPanel() {
               statusText={p.status === 'online' && p.state ? p.state.toLowerCase() : p.status}
               isPrinting={p.isPrinting}
               imageUrl={p.lastScan?.url}
+              // Cam B hangs upside down on the head: turn its snapshots the
+              // right way up on the card (screen only; the saved file is as taken).
+              imageRotate={p.lastScan?.cam === 2 ? 180 : 0}
               details={
                 <>
                   <p>{p.model} · <code>{p.ip}</code></p>
@@ -133,10 +140,25 @@ function PrintersPanel() {
                 onClick={() => act(p.name, async () => {
                   if (!bleLink.connected) throw new Error('Connect Bluetooth first (Carriage panel)')
                   if (!p.position) throw new Error('Save a position first')
-                  // Drive there over Bluetooth, then ask the backend for the photo.
-                  await bleGoTo(p.position.pos, p.position.armDeg)
-                  const result = await photoPrinter(p.name)
-                  return `Saved ${result.capture.file}`
+                  const camId = p.position.cam
+                  const step = (text: string) => setMessages((m) => ({ ...m, [p.name]: { kind: 'ok', text } }))
+                  // Arm, then carriage, over Bluetooth.
+                  const { confirmed } = await bleGoTo(p.position.pos, p.position.armDeg, step)
+                  // Light on just for the photo, then off.
+                  step('Taking the photo…')
+                  let lightNote = confirmed ? '' : ' (position not confirmed by the Nano)'
+                  try {
+                    await setCameraLight(camId, SCAN_LIGHT)
+                    await new Promise((r) => setTimeout(r, 500)) // let the camera adjust to the light
+                  } catch (e) {
+                    lightNote += ` (light didn't turn on: ${(e as Error).message})`
+                  }
+                  try {
+                    const result = await photoPrinter(p.name)
+                    return `Saved ${result.capture.file}${lightNote}`
+                  } finally {
+                    setCameraLight(camId, 0).catch(() => {})
+                  }
                 })}
                 disabled={busy !== null || !p.position}
                 title={p.position ? 'Drives to the saved spot and takes a photo' : 'Save a position first'}

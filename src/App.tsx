@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { refreshCameras } from './cameraApi'
 import CameraPanel from './CameraPanel'
 import CarriagePanel from './CarriagePanel'
 import PrintersPanel from './PrintersPanel'
@@ -13,6 +14,20 @@ function App() {
   // Only one camera is live at a time; the other camera's card goes dark.
   const [liveCam, setLiveCam] = useState<number | null>(null)
   const [fps, setFps] = useState(() => Number(localStorage.getItem('liveFps2')) || 5)
+  // Refresh button: re-checks the cameras now and reloads every panel's data
+  // without reloading the page (that would drop the Bluetooth connection).
+  const [refreshKey, setRefreshKey] = useState(0)
+  const [refreshing, setRefreshing] = useState(false)
+  async function refreshAll() {
+    setRefreshing(true)
+    try {
+      await refreshCameras()
+    } catch {
+      // backend down: the panels show their own error after reloading
+    }
+    setRefreshKey((k) => k + 1)
+    setRefreshing(false)
+  }
   const pickFps = (n: number) => {
     setFps(n)
     localStorage.setItem('liveFps2', String(n))
@@ -28,10 +43,18 @@ function App() {
             {n} fps
           </button>
         ))}
+        <button
+          className="app__refresh"
+          onClick={refreshAll}
+          disabled={refreshing}
+          title="Check the cameras again now and reload printers, photos and the live preview (keeps Bluetooth connected)"
+        >
+          {refreshing ? 'Refreshing…' : '⟳ Refresh'}
+        </button>
       </div>
-      <CarriagePanel fps={fps} onLiveCam={setLiveCam} />
-      <PrintersPanel />
-      <CameraPanel liveCam={liveCam} />
+      <CarriagePanel fps={fps} onLiveCam={setLiveCam} refreshKey={refreshKey} />
+      <PrintersPanel refreshKey={refreshKey} />
+      <CameraPanel liveCam={liveCam} refreshKey={refreshKey} />
     </main>
   )
 }

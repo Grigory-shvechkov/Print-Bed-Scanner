@@ -22,7 +22,7 @@ const POLL_MS = 3000
 const PAGE_OPENED = Date.now()
 const sinceOpened = (list: Capture[]) => list.filter((c) => c.takenAt >= PAGE_OPENED - 1000)
 
-function CameraPanel({ liveCam = null }: { liveCam?: number | null }) {
+function CameraPanel({ liveCam = null, refreshKey = 0 }: { liveCam?: number | null; refreshKey?: number }) {
   const [cameras, setCameras] = useState<Camera[] | null>(null)
   const [captures, setCaptures] = useState<Capture[]>([])
   // Snapshots only on these cards (2026-12-17): the one live preview is in
@@ -61,7 +61,7 @@ function CameraPanel({ liveCam = null }: { liveCam?: number | null }) {
       stopped = true
       clearTimeout(timer)
     }
-  }, [])
+  }, [refreshKey])
 
   const setMessage = (key: string, message: Message) =>
     setMessages((m) => ({ ...m, [key]: message }))

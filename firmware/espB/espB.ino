@@ -24,6 +24,8 @@ void setup() {
   CamHooks hooks; // no extras for Cam B
   camCoreBegin(hooks);
   camLinkStartUart();
+  setCpuFrequencyMhz(80); // quieter; plenty for passing pictures down the wire
+  lastUseMs = millis();
   LOGI("Waiting for Cam A's requests on the wire");
 }
 

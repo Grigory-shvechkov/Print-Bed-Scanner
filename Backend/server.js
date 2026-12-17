@@ -104,7 +104,9 @@ function flipFor(cam) {
   return { h: cam.mirror && !sideways ? 1 : 0, v: cam.mirror && sideways ? 1 : 0 }
 }
 
-async function pollCamera(cam) {
+// once = true: a single check now (Refresh button), without starting another
+// repeating loop (the normal loop keeps running on its own timer).
+async function pollCamera(cam, once = false) {
   try {
     const response = await fetch(`${cameraBase(cam)}/info`, { signal: AbortSignal.timeout(4_000) })
     if (!response.ok) throw new Error(`camera returned HTTP ${response.status}`)
@@ -143,7 +145,7 @@ async function pollCamera(cam) {
   } catch (error) {
     cam.misses = (cam.misses ?? 0) + 1
     if (cam.misses < 3 && cam.online) {
-      setTimeout(() => pollCamera(cam), POLL_MS)
+      if (!once) setTimeout(() => pollCamera(cam), POLL_MS)
       return // one slow answer: keep it online for now
     }
     if (cam.online) console.warn(`${cam.name} went offline: ${error.message}`)
@@ -151,7 +153,7 @@ async function pollCamera(cam) {
     cam.ip = null // its address may have changed: look the name up again next time
     cam.error = describeFetchError(error)
   }
-  setTimeout(() => pollCamera(cam), POLL_MS)
+  if (!once) setTimeout(() => pollCamera(cam), POLL_MS)
 }
 
 function describeFetchError(error) {
@@ -798,6 +800,12 @@ async function handle(request, response) {
       // camera offline: the poll applies it when it comes back
     }
     return sendJson(response, 200, { cam: cam.id, mirror: cam.mirror })
+  }
+
+  // Refresh button: check every camera right now and answer with the result.
+  if (route === 'POST /api/cameras/refresh') {
+    await Promise.all(cameras.map((cam) => pollCamera(cam, true)))
+    return sendJson(response, 200, cameras.map(publicCamera))
   }
 
   if (route === 'GET /api/cameras') {

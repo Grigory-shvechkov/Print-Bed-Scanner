@@ -46,11 +46,13 @@ export async function request<T>(url: string, method: 'GET' | 'POST' = 'GET', pa
   let response: Response
   try {
     response = await fetch(url, {
+      signal: AbortSignal.timeout(30_000), // never leave a button on "Working…" forever
       method,
       headers: payload === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: payload === undefined ? undefined : JSON.stringify(payload),
     })
-  } catch {
+  } catch (error) {
+    if ((error as Error).name === 'TimeoutError') throw new Error('The backend took more than 30 s to answer')
     throw new Error('Backend not running (start it with "npm run backend")')
   }
   const body = await response.json().catch(() => null)
@@ -62,6 +64,7 @@ export async function request<T>(url: string, method: 'GET' | 'POST' = 'GET', pa
 }
 
 export const getCameras = () => request<Camera[]>('/api/cameras')
+export const refreshCameras = () => request<Camera[]>('/api/cameras/refresh', 'POST')
 export const getCaptures = (limit = 60) => request<Capture[]>(`/api/captures?limit=${limit}`)
 export const snapCamera = (id: number) => request<Capture>(`/api/cameras/${id}/snap`, 'POST')
 export const snapAll = () => request<SnapAllResult[]>('/api/snap-all', 'POST')

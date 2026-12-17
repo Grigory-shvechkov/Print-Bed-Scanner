@@ -8,18 +8,23 @@ type printerCardProps = {
     status: printerStatus
     isPrinting: boolean
     imageUrl?: string
+    imageRotate?: number // degrees to turn the snapshot on screen (e.g. 180 for Cam B)
     statusText?: string // shown instead of the status word, e.g. "not configured"
     details?: ReactNode // extra lines: model, state, progress, saved position
     children?: ReactNode // buttons at the bottom
 }
 
-function PrinterCard({ name, status, isPrinting, imageUrl, statusText, details, children }: printerCardProps) {
+function PrinterCard({ name, status, isPrinting, imageUrl, imageRotate = 0, statusText, details, children }: printerCardProps) {
    return (
     <article className="printer-card">
       <div className="printer-card__image">
         {imageUrl ? (
           <a href={imageUrl} target="_blank" rel="noreferrer">
-            <img src={imageUrl} alt={`Snapshot of ${name}`} />
+            <img
+              src={imageUrl}
+              alt={`Snapshot of ${name}`}
+              style={imageRotate ? { transform: `rotate(${imageRotate}deg)` } : undefined}
+            />
           </a>
         ) : (
           <span role="img" aria-label="Printer">🖨️</span>
