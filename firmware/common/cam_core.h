@@ -124,6 +124,8 @@ struct CamHooks {
   const char *indexExtraHtml = nullptr;
   // Called every loop() pass.
   void (*loop)() = nullptr;
+  // Register more URI handlers on the port-81 (stream) server.
+  void (*registerStreamHandlers)(httpd_handle_t server) = nullptr;
 };
 
 static CamHooks camHooks;
@@ -279,6 +281,10 @@ static bool nanoLinkAlive() {
 
 // One line describing the Wi-Fi connection.
 static void wifiText(char *out, size_t size) {
+#ifdef CAM_WIFI_OFF
+  snprintf(out, size, "off (pictures go to Cam A over the wire)");
+  return;
+#endif
   if (!wifiStation)
     snprintf(out, size, "own network \"%s\", %d client(s), IP %s", AP_SSID, WiFi.softAPgetStationNum(),
              ipText().c_str());
@@ -589,6 +595,7 @@ static void startServers() {
   err = httpd_start(&streamServer, &config);
   if (err == ESP_OK) {
     httpd_register_uri_handler(streamServer, &streamUri);
+    if (camHooks.registerStreamHandlers) camHooks.registerStreamHandlers(streamServer);
     LOGI("Stream server running on port %d", config.server_port);
   } else {
     LOGE("Stream server failed to start (port %d): %s", config.server_port, esp_err_to_name(err));
@@ -838,8 +845,16 @@ static void camCoreBegin(const CamHooks &hooks) {
     ESP.restart();
   }
 
+#ifdef CAM_WIFI_OFF
+  // This camera has no Wi-Fi at all: its radio stays off (no crowding of the
+  // other camera's radio, and less current from the shared 5 V). Its pictures
+  // go to Cam A over the wire (camlink.h).
+  WiFi.mode(WIFI_OFF);
+  LOGI("Wi-Fi off: pictures go to Cam A over the wire");
+#else
   if (!joinSharedWifi()) startOwnNetwork();
   startServers();
+#endif
   LOGI("Ready. Type \"help\" for Serial Monitor commands.");
 }
 

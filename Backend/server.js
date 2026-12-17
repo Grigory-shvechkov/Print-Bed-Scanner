@@ -87,7 +87,15 @@ function withOrientation(jpeg, rotation) {
   return Buffer.concat([jpeg.subarray(0, 2), app1, jpeg.subarray(2)])
 }
 
-const cameraBase = (cam) => `http://${cam.ip || cam.host}`
+// Cam B has its Wi-Fi off and sends its pictures to Cam A over a wire
+// (firmware/common/camlink.h, 2026-12-17): it is reached through Cam A's
+// /b/... pages. Set CAM2_DIRECT=1 for a Cam B with its own Wi-Fi.
+const viaCam = (cam) => (cam.id === 2 && !process.env.CAM2_DIRECT ? cameras[0] : null)
+const hostOf = (cam) => {
+  const via = viaCam(cam)
+  return via ? via.ip || via.host : cam.ip || cam.host
+}
+const cameraBase = (cam) => `http://${hostOf(cam)}${viaCam(cam) ? '/b' : ''}`
 
 // Sensor flips that make the picture look mirrored left-right on screen.
 function flipFor(cam) {
@@ -100,7 +108,8 @@ async function pollCamera(cam) {
     const response = await fetch(`${cameraBase(cam)}/info`, { signal: AbortSignal.timeout(4_000) })
     if (!response.ok) throw new Error(`camera returned HTTP ${response.status}`)
     const info = await response.json()
-    if (!cam.online) console.log(`${cam.name} online at ${info.ip} (${cam.host})`)
+    if (!cam.online)
+      console.log(`${cam.name} online at ${info.ip} (${viaCam(cam) ? `through ${viaCam(cam).label}'s wire` : cam.host})`)
     cam.info = info
     cam.ip = info.ip || null
     cam.online = true
@@ -118,7 +127,15 @@ async function pollCamera(cam) {
     }
     // Keep its Wi-Fi power where camera_settings.json says. The camera forgets
     // a /txpower change when it restarts, so put it back every time it differs.
-    if (cam.txDbm !== null && typeof info.txDbm === 'number' && Math.abs(info.txDbm - cam.txDbm) > 0.6) {
+    // At most once a minute: some boards cap the power lower (Cam A reads back
+    // 15.5 dBm), and setting it again every poll only disturbs the radio.
+    if (
+      cam.txDbm !== null &&
+      typeof info.txDbm === 'number' &&
+      Math.abs(info.txDbm - cam.txDbm) > 0.6 &&
+      Date.now() - (cam.txTriedAt ?? 0) > 60_000
+    ) {
+      cam.txTriedAt = Date.now()
       await fetch(`${cameraBase(cam)}/txpower?dbm=${cam.txDbm}`, { signal: AbortSignal.timeout(4_000) })
       console.log(`${cam.label}: Wi-Fi power set to ${cam.txDbm} dBm (was ${info.txDbm})`)
     }
@@ -470,7 +487,8 @@ function proxyStream(cam, request, response) {
   // ?fps=N is passed on: the camera caps the stream at that frame rate.
   const fps = Number(new URL(request.url ?? '/', 'http://localhost').searchParams.get('fps'))
   const query = fps >= 1 && fps <= 25 ? `?fps=${Math.round(fps)}` : ''
-  const upstream = http.get(`http://${cam.ip || cam.host}:81/stream${query}`, { timeout: 5_000 }, (camResponse) => {
+  const streamPath = viaCam(cam) ? '/b/stream' : '/stream'
+  const upstream = http.get(`http://${hostOf(cam)}:81${streamPath}${query}`, { timeout: 5_000 }, (camResponse) => {
     upstream.setTimeout(0) // connected: a stream is allowed to run for hours
     response.writeHead(camResponse.statusCode ?? 502, {
       'Content-Type': camResponse.headers['content-type'] ?? 'multipart/x-mixed-replace',

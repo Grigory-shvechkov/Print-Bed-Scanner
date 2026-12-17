@@ -39,12 +39,26 @@
 
 #define CAM_ID 1
 #define CAM_ROLE "A"
+// Cam A is the master: the only camera on Wi-Fi. Cam B sends its pictures
+// over the wire on IO14/IO15 (camlink.h) and Cam A serves them at /b/...
+// The Nano link that used these pins is off (the Nano is driven over
+// Bluetooth since 2026-12-17). Set USE_CAMB_LINK 0 for the old Nano bridge.
+#define USE_CAMB_LINK 1
+// Full Wi-Fi power (19.5 dBm): Cam A is the only radio on the head now (Cam B's
+// Wi-Fi is off), so there is no other camera to crowd.
+#define WIFI_TX_QDBM 78
+#if USE_CAMB_LINK
+#define CAMLINK_LEADER
+#endif
 // White flash LED level at power-up, so you can see Cam A is on (Gregory's
 // request, 2026-12-17). 20% is clearly visible; 100% gets hot and pulls a lot
 // of current from the 5 V buck if left on. The web app's light buttons
 // override it; 0 = off at power-up.
 #define BOOT_LIGHT_PERCENT 0   // parked for now (Gregory, 2026-12-17); set to 20 to turn it on
 #include "cam_core.h"
+#if USE_CAMB_LINK
+#include "camlink.h"
+#endif
 #include "mbedtls/base64.h"
 
 // ============================================================================
@@ -562,6 +576,17 @@ static bool bridgeSerialCommand(const String &line) {
 // ============================================================================
 
 void setup() {
+#if USE_CAMB_LINK
+  CamHooks hooks;
+  hooks.registerHandlers = camLinkRegisterHandlers;
+  hooks.registerStreamHandlers = camLinkRegisterStreamHandlers;
+  hooks.infoJson = camLinkInfoJson;
+  hooks.statusText = camLinkStatusText;
+  hooks.indexExtraHtml = "<a href=\"/b/capture\">Cam B snapshot</a>";
+  camLinkLeaderBegin();
+  camCoreBegin(hooks);
+  camLinkLeaderCheck();
+#else
   stateMutex = xSemaphoreCreateMutex();
   txMutex = xSemaphoreCreateMutex();
 #ifdef CONTROL_PASS
@@ -594,6 +619,7 @@ void setup() {
   xTaskCreatePinnedToCore(bridgeTask, "nano-bridge", 4096, NULL, 2, NULL, 1);
   LOGI("Nano bridge on IO%d (RX) / IO%d (TX), %lu baud. Control page: http://%s/control", NANO_RX_PIN,
        NANO_TX_PIN, (unsigned long)NANO_BAUD, ipText().c_str());
+#endif
 }
 
 void loop() {
